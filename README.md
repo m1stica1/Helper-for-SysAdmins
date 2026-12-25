@@ -1,5 +1,37 @@
 # Helper for SysAdmins
 
+**Local network inventory and diagnostics toolkit** with a Python backend and browser-based UI.
+
+[Русская документация ↓](#документация-на-русском)
+
+## Overview
+
+Helper for SysAdmins brings routine network investigation and asset inventory into one local interface.
+
+| Module | What it does |
+| --- | --- |
+| Inventory | Keep device records with owner, location, status and notes |
+| History | Store recent scan observations and export records as JSON |
+| Diagnostics | Run DNS lookups, connectivity checks and traceroute |
+| Subnets | Calculate network addresses, masks and usable host ranges |
+| Interface | Switch between light and dark themes |
+
+## Quick start
+
+Requires Python 3. Run from the repository root:
+
+```bash
+python app.py
+```
+
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080). If the port is occupied, use `python app.py --port 8090`.
+
+> The tool is designed for local administration. Only inspect networks you own or have permission to assess. By default, scans are limited to private and loopback ranges.
+
+---
+
+## Документация на русском
+
 Локальное приложение-помощник для администратора: инвентаризация сети, диагностика хостов, расчет подсетей, ARP-таблица и локальная системная сводка.
 
 ## Запуск
