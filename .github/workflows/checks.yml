@@ -1,0 +1,53 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python ${{ matrix.python }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, python: '3.10'}
+          - {os: ubuntu-latest, python: '3.14'}
+          - {os: windows-latest, python: '3.12'}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Test with temporary data and loopback HTTP
+        run: python -m unittest discover -s tests -v
+
+  browser:
+    name: Demo in Chromium
+    # Playwright 1.58 ships its Linux headless shell for Ubuntu 24.04.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check JavaScript syntax
+        run: |
+          for file in static/*.js tests/*.cjs; do
+            node --check "$file"
+          done
+      - name: Install matching Playwright and Chromium versions
+        run: |
+          npm install --no-save --ignore-scripts --no-package-lock --no-audit --no-fund playwright@1.58.2
+          ./node_modules/.bin/playwright install --only-shell chromium
+      - name: Test the disposable demo
+        run: node tests/browser.cjs

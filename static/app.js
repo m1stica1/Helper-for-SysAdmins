@@ -10,8 +10,8 @@ const state = {
 };
 
 const viewMeta = {
-  scanner: ["Сканирование сети", "Инвентаризация активных IP-адресов в офисном LAN."],
-  inventory: ["Инвентарь", "Постоянная база устройств с ответственными, локациями и заметками."],
+  scanner: ["Сканирование сети", "Обзор устройств в локальной сети."],
+  inventory: ["Инвентарь", "Устройства, их владельцы, размещение и история обнаружений."],
   history: ["Журнал", "История запусков сканирования и сохраненные снимки сети."],
   diagnostics: ["Диагностика", "Ping, трассировка, DNS и проверка TCP-портов."],
   subnet: ["Подсети", "Расчет адресного пространства и маски сети."],
@@ -24,13 +24,13 @@ const $ = (id) => document.getElementById(id);
 function applyTheme(theme) {
   const nextTheme = theme === "light" ? "light" : "dark";
   document.documentElement.dataset.theme = nextTheme;
-  localStorage.setItem("helper-theme", nextTheme);
+  try { localStorage.setItem("helper-theme", nextTheme); } catch { /* Storage is optional. */ }
   $("themeToggleText").textContent = nextTheme === "dark" ? "Темная" : "Светлая";
   $("themeToggle").setAttribute("aria-pressed", String(nextTheme === "dark"));
 }
 
 function initTheme() {
-  applyTheme(localStorage.getItem("helper-theme") || "dark");
+  try { applyTheme(localStorage.getItem("helper-theme") || "dark"); } catch { applyTheme("dark"); }
 }
 
 function toggleTheme() {
@@ -56,7 +56,11 @@ function updateClock() {
 
 function showView(view) {
   document.querySelectorAll(".view").forEach((node) => node.classList.remove("active"));
-  document.querySelectorAll("nav a").forEach((node) => node.classList.remove("active"));
+  document.querySelectorAll("nav a").forEach((node) => {
+    node.classList.remove("active");
+    if (node.dataset.view === view) node.setAttribute("aria-current", "page");
+    else node.removeAttribute("aria-current");
+  });
 
   $(`${view}View`).classList.add("active");
   document.querySelector(`nav a[data-view="${view}"]`).classList.add("active");
@@ -82,26 +86,32 @@ function setOutput(id, value) {
   $(id).textContent = typeof value === "string" ? value : prettyJson(value);
 }
 
-async function postTool(tool, payload) {
-  const response = await fetch(`/api/tools/${tool}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
+async function requestJson(url, options) {
+  let response;
+  try {
+    response = await fetch(url, options);
+  } catch {
+    throw new Error("Сервер недоступен. Проверьте, запущено ли приложение.");
+  }
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || "Ошибка выполнения.");
+  if (!response.ok) throw new Error(data.error || "Запрос не выполнен.");
   return data;
 }
 
-async function postJson(url, payload) {
-  const response = await fetch(url, {
+function getJson(url) {
+  return requestJson(url);
+}
+
+function postJson(url, payload) {
+  return requestJson(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || "Ошибка выполнения.");
-  return data;
+}
+
+function postTool(tool, payload) {
+  return postJson(`/api/tools/${tool}`, payload);
 }
 
 function setScanning(scanning) {
@@ -112,7 +122,7 @@ function setScanning(scanning) {
 }
 
 function formatDate(value) {
-  if (!value) return "-";
+  if (!value || !Number.isFinite(Date.parse(value))) return "—";
   return new Intl.DateTimeFormat("ru-RU", {
     dateStyle: "short",
     timeStyle: "medium",
@@ -124,7 +134,6 @@ function formatPorts(openPorts = []) {
 }
 
 function formatNeighborPort(device) {
-  if (device.board_port) return device.board_port;
   return formatPorts(device.open_ports || []);
 }
 
@@ -146,9 +155,6 @@ function sortDevices(devices) {
     const values = {
       mac: [left.mac || "", right.mac || ""],
       identity: [deviceIdentity(left), deviceIdentity(right)],
-      version: [left.version || "", right.version || ""],
-      board: [left.board || "", right.board || ""],
-      uptime: [left.uptime || "", right.uptime || ""],
       port: [formatNeighborPort(left), formatNeighborPort(right)],
     }[key] || [left.ip || "", right.ip || ""];
     return values[0].localeCompare(values[1], "ru", { numeric: true, sensitivity: "base" }) * direction;
@@ -170,10 +176,6 @@ function getFilteredScanDevices() {
       device.hostname,
       device.mac,
       device.name_source,
-      device.version,
-      device.board,
-      device.board_port,
-      device.uptime,
       ...(device.open_ports || []),
     ].join(" ").toLowerCase();
     const textMatch = !text || haystack.includes(text);
@@ -210,7 +212,7 @@ function updateNeighborSelectionUi() {
   const visibleDevices = getFilteredScanDevices();
   const visibleIps = new Set(visibleDevices.map((device) => device.ip));
   for (const ip of [...state.selectedNeighborIps]) {
-    if (!findDeviceByIp(ip)) state.selectedNeighborIps.delete(ip);
+    if (!visibleIps.has(ip)) state.selectedNeighborIps.delete(ip);
   }
 
   document.querySelectorAll("#devices tr[data-ip]").forEach((row) => {
@@ -228,7 +230,7 @@ function updateNeighborSelectionUi() {
   selectAll.indeterminate = selectedVisibleCount > 0 && selectedVisibleCount < visibleDevices.length;
 
   const selectedCount = state.selectedNeighborIps.size;
-  $("neighborSelectedCount").textContent = `${selectedCount} selected`;
+  $("neighborSelectedCount").textContent = `Выбрано ${selectedCount}`;
   ["neighborInspectBtn", "neighborNameBtn", "neighborPingBtn", "neighborCopyBtn"].forEach((id) => {
     $(id).disabled = selectedCount === 0;
   });
@@ -254,9 +256,17 @@ function renderNeighborInspector(device) {
 }
 
 function renderResult(result) {
+  if (state.lastResult !== result) {
+    state.selectedNeighborIps.clear();
+    state.activeNeighborIp = null;
+    $("neighborInspector").hidden = true;
+  }
   state.lastResult = result;
   const allDevices = result.devices || [];
   const devices = getFilteredScanDevices();
+  if (state.activeNeighborIp && !devices.some((d) => d.ip === state.activeNeighborIp)) {
+    renderNeighborInspector(null);
+  }
   const openPortCount = allDevices.reduce((sum, item) => sum + (item.open_ports || []).length, 0);
   const completion = result.hostCount ? Math.round((allDevices.length / result.hostCount) * 100) : 0;
 
@@ -273,7 +283,7 @@ function renderResult(result) {
 
   const body = $("devices");
   if (!devices.length) {
-    body.innerHTML = '<tr><td colspan="8" class="empty">Активные устройства не найдены</td></tr>';
+    body.innerHTML = '<tr><td colspan="5" class="empty">Активные устройства не найдены</td></tr>';
     updateNeighborSelectionUi();
     return;
   }
@@ -300,9 +310,7 @@ function renderResult(result) {
               <small>${escapeHtml(identitySource)}</small>
             </div>
           </td>
-          <td>${escapeHtml(device.version || "-")}</td>
-          <td>${escapeHtml(device.board || "-")}</td>
-          <td class="neighbor-muted">${escapeHtml(device.uptime || "-")}</td>
+
           <td><span class="port-list">${escapeHtml(formatNeighborPort(device))}</span></td>
         </tr>
       `;
@@ -311,20 +319,11 @@ function renderResult(result) {
   updateNeighborSelectionUi();
 }
 
-function renderProfiles() {
+function renderProfiles(selectedId = state.profiles[0]?.id || "") {
   const select = $("profileSelect");
-  if (!state.profiles.length) {
-    select.innerHTML = '<option value="">Нет профилей</option>';
-    return;
-  }
-
-  select.innerHTML = state.profiles.map((profile) => `
-    <option value="${escapeHtml(profile.id)}">${escapeHtml(profile.name)}</option>
-  `).join("");
-
-  if (!$("profileName").value && state.profiles[0]) {
-    applyProfile(state.profiles[0].id);
-  }
+  select.replaceChildren(new Option("＋ Новый профиль", ""),
+    ...state.profiles.map((profile) => new Option(profile.name, profile.id)));
+  applyProfile(selectedId);
 }
 
 function selectedProfile() {
@@ -333,8 +332,12 @@ function selectedProfile() {
 
 function applyProfile(profileId = $("profileSelect").value) {
   const profile = state.profiles.find((item) => item.id === profileId);
-  if (!profile) return;
-  $("profileSelect").value = profile.id;
+  $("deleteProfileBtn").disabled = !profile;
+  $("profileSelect").value = profileId;
+  if (!profile) {
+    $("profileName").value = "";
+    return;
+  }
   $("profileName").value = profile.name || "";
   $("cidr").value = profile.cidr || "";
   $("ports").value = (profile.ports || []).join(", ");
@@ -344,9 +347,7 @@ function applyProfile(profileId = $("profileSelect").value) {
 
 async function loadProfiles() {
   try {
-    const response = await fetch("/api/profiles");
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "Не удалось загрузить профили.");
+    const data = await getJson("/api/profiles");
     state.profiles = data.profiles || [];
     renderProfiles();
   } catch (error) {
@@ -366,8 +367,7 @@ async function saveCurrentProfile() {
       concurrency: Number($("concurrency").value),
     });
     state.profiles = data.profiles || [];
-    renderProfiles();
-    $("profileSelect").value = data.profile.id;
+    renderProfiles(data.profile.id);
     $("scanError").textContent = "";
   } catch (error) {
     $("scanError").textContent = error.message;
@@ -382,41 +382,10 @@ async function deleteCurrentProfile() {
   try {
     const data = await postJson("/api/profile-delete", { id: current.id });
     state.profiles = data.profiles || [];
-    $("profileName").value = "";
     renderProfiles();
+    $("scanError").textContent = "";
   } catch (error) {
     $("scanError").textContent = error.message;
-  }
-}
-
-async function saveDeviceName(button) {
-  const ip = button.dataset.ip;
-  const mac = button.dataset.mac;
-  const input = document.querySelector(`.device-name-input[data-ip="${CSS.escape(ip)}"]`);
-  if (!input) return;
-
-  button.disabled = true;
-  try {
-    const response = await fetch("/api/device-name", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ip, mac, name: input.value.trim() }),
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "Не удалось сохранить название.");
-
-    if (state.lastResult) {
-      const device = state.lastResult.devices.find((item) => item.ip === ip);
-      if (device) {
-        device.device_name = input.value.trim() || null;
-        device.name_source = input.value.trim() ? "manual_ip" : null;
-      }
-      renderResult(state.lastResult);
-    }
-  } catch (error) {
-    $("scanError").textContent = error.message;
-  } finally {
-    button.disabled = false;
   }
 }
 
@@ -446,10 +415,10 @@ async function saveNeighborIdentity() {
       body: JSON.stringify({ ip: device.ip, mac: device.mac || "", name }),
     });
     const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "Не удалось сохранить Identity.");
+    if (!response.ok) throw new Error(data.error || "Не удалось сохранить название.");
 
     device.device_name = name || null;
-    device.name_source = name ? "manual_ip" : null;
+    device.name_source = data.device?.name_source || null;
     renderResult(state.lastResult);
     renderNeighborInspector(device);
   } catch (error) {
@@ -463,8 +432,8 @@ function pingSelectedNeighbor() {
   const device = firstSelectedNeighbor();
   if (!device) return;
   $("pingHost").value = device.ip;
-  showView("diagnostics");
-  $("pingHost").focus();
+  location.hash = "diagnostics";
+  requestAnimationFrame(() => $("pingHost").focus());
 }
 
 async function copySelectedNeighbors() {
@@ -477,7 +446,7 @@ async function copySelectedNeighbors() {
   if (!lines.length) return;
   try {
     await navigator.clipboard.writeText(lines.join("\n"));
-    $("neighborSelectedCount").textContent = `${lines.length} copied`;
+    $("neighborSelectedCount").textContent = `Скопировано ${lines.length}`;
   } catch (error) {
     $("scanError").textContent = "Не удалось скопировать в буфер обмена.";
   }
@@ -528,236 +497,34 @@ function download(filename, content, type) {
 
 function exportJson() {
   if (!state.lastResult) return;
-  download("network-scan.json", JSON.stringify(state.lastResult, null, 2), "application/json");
+  download("network-scan.json", prettyJson({ ...state.lastResult, devices: getFilteredScanDevices() }), "application/json");
 }
 
 function exportCsv() {
   if (!state.lastResult) return;
-  const rows = [["mac", "ip", "identity", "hostname", "version", "board", "uptime", "board_port", "open_ports", "latency_ms", "last_seen"]];
+  const rows = [["mac", "ip", "identity", "hostname", "open_ports", "latency_ms", "last_seen"]];
   for (const device of getFilteredScanDevices()) {
     rows.push([
       device.mac || "",
       device.ip || "",
       device.device_name || "",
       device.hostname || "",
-      device.version || "",
-      device.board || "",
-      device.uptime || "",
-      device.board_port || "",
       (device.open_ports || []).join(" "),
       device.latency_ms ?? "",
       device.last_seen || "",
     ]);
   }
-  const csv = rows
-    .map((row) => row.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(","))
-    .join("\n");
-  download("network-neighbors.csv", csv, "text/csv;charset=utf-8");
+  downloadCsv("network-neighbors.csv", rows);
 }
 
-function renderInventory() {
-  const query = $("inventorySearch").value.trim().toLowerCase();
-  const statusFilter = $("inventoryStatusFilter").value;
-  const categoryFilter = $("inventoryCategoryFilter").value.trim().toLowerCase();
-  const ownerFilter = $("inventoryOwnerFilter").value.trim().toLowerCase();
-  const locationFilter = $("inventoryLocationFilter").value.trim().toLowerCase();
-
-  const devices = state.inventory.filter((device) => {
-    const haystack = [
-      device.ip,
-      device.mac,
-      device.device_name,
-      device.hostname,
-      device.category,
-      device.owner,
-      device.location,
-      device.status,
-      device.notes,
-    ].join(" ").toLowerCase();
-    const status = (device.status || "").toLowerCase();
-    const statusMatch =
-      !statusFilter ||
-      (statusFilter === "empty" && !status) ||
-      status === statusFilter;
-    const categoryMatch = !categoryFilter || String(device.category || "").toLowerCase().includes(categoryFilter);
-    const ownerMatch = !ownerFilter || String(device.owner || "").toLowerCase().includes(ownerFilter);
-    const locationMatch = !locationFilter || String(device.location || "").toLowerCase().includes(locationFilter);
-    return (!query || haystack.includes(query)) && statusMatch && categoryMatch && ownerMatch && locationMatch;
-  });
-
-  $("inventoryCount").textContent = `${devices.length} устройств`;
-  const body = $("inventoryRows");
-  if (!devices.length) {
-    body.innerHTML = '<tr><td colspan="8" class="empty">Устройства не найдены</td></tr>';
-    return;
-  }
-
-  body.innerHTML = devices.map((device) => `
-    <tr data-key="${escapeHtml(device.key || "")}">
-      <td>
-        <input class="inventory-field strong-field" data-field="device_name" value="${escapeHtml(device.device_name || "")}" placeholder="Название" />
-        <small>${escapeHtml(device.hostname || "hostname не определен")}</small>
-      </td>
-      <td>
-        <strong>${escapeHtml(device.ip || "-")}</strong>
-        <small>${escapeHtml(device.mac || "MAC не определен")}</small>
-      </td>
-      <td><input class="inventory-field" data-field="category" value="${escapeHtml(device.category || "")}" placeholder="ПК, принтер..." /></td>
-      <td><input class="inventory-field" data-field="owner" value="${escapeHtml(device.owner || "")}" placeholder="Ответственный" /></td>
-      <td><input class="inventory-field" data-field="location" value="${escapeHtml(device.location || "")}" placeholder="Кабинет" /></td>
-      <td>
-        <select class="inventory-field" data-field="status">
-          ${["", "active", "reserved", "maintenance", "retired"].map((status) => `
-            <option value="${status}" ${device.status === status ? "selected" : ""}>${status || "не задан"}</option>
-          `).join("")}
-        </select>
-      </td>
-      <td><textarea class="inventory-field notes-field" data-field="notes" placeholder="Заметки">${escapeHtml(device.notes || "")}</textarea></td>
-      <td>
-        <button class="save-inventory-btn primary" type="button">Сохранить</button>
-        <small>Первый раз: ${escapeHtml(formatDate(device.first_seen))}</small>
-        <small>Последний раз: ${escapeHtml(formatDate(device.last_seen))}</small>
-        <small>Обнаружений: ${escapeHtml(device.seen_count || 0)}</small>
-      </td>
-    </tr>
-  `).join("");
-}
-
-async function loadInventory() {
-  try {
-    const response = await fetch("/api/inventory");
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "Не удалось загрузить инвентарь.");
-    state.inventory = data.devices || [];
-    renderInventory();
-  } catch (error) {
-    $("inventoryRows").innerHTML = `<tr><td colspan="8" class="empty">${escapeHtml(error.message)}</td></tr>`;
-  }
-}
-
-async function saveInventoryRow(button) {
-  const row = button.closest("tr");
-  const key = row.dataset.key;
-  const device = state.inventory.find((item) => item.key === key);
-  if (!device) return;
-
-  const payload = {
-    key,
-    ip: device.ip,
-    mac: device.mac,
+function downloadCsv(filename, rows) {
+  const quote = (value) => {
+    const cell = String(value ?? "");
+    const safe = /^[\s\uFEFF]*[=+@-]/.test(cell) ? "'" + cell : cell;
+    return '"' + safe.replaceAll('"', '""') + '"';
   };
-  row.querySelectorAll(".inventory-field").forEach((field) => {
-    payload[field.dataset.field] = field.value;
-  });
-
-  button.disabled = true;
-  try {
-    const response = await fetch("/api/inventory-item", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "Не удалось сохранить карточку.");
-    const index = state.inventory.findIndex((item) => item.key === key);
-    if (index >= 0) state.inventory[index] = data.device;
-    renderInventory();
-  } catch (error) {
-    alert(error.message);
-  } finally {
-    button.disabled = false;
-  }
-}
-
-function exportInventory() {
-  download("inventory.json", JSON.stringify({ devices: state.inventory }, null, 2), "application/json");
-}
-
-function getFilteredHistory() {
-  const query = $("historySearch").value.trim().toLowerCase();
-  if (!query) return state.history;
-
-  return state.history.filter((scan) => {
-    const devices = scan.devices || [];
-    const haystack = [
-      scan.cidr,
-      scan.scannedAt,
-      scan.durationSeconds,
-      scan.activeCount,
-      scan.openPortTotal,
-      ...(scan.ports || []),
-      ...devices.flatMap((device) => [
-        device.ip,
-        device.device_name,
-        device.hostname,
-        device.mac,
-        ...(device.open_ports || []),
-      ]),
-    ].join(" ").toLowerCase();
-    return haystack.includes(query);
-  });
-}
-
-function renderHistory() {
-  const scans = getFilteredHistory();
-  $("historyCount").textContent = `${scans.length} запусков`;
-
-  const body = $("historyRows");
-  if (!scans.length) {
-    body.innerHTML = '<tr><td colspan="6" class="empty">Запуски не найдены</td></tr>';
-    $("historyDetails").textContent = "";
-    return;
-  }
-
-  body.innerHTML = scans.map((scan) => `
-    <tr>
-      <td>${escapeHtml(formatDate(scan.scannedAt))}</td>
-      <td><strong>${escapeHtml(scan.cidr || "-")}</strong><small>${escapeHtml((scan.ports || []).join(", "))}</small></td>
-      <td>${escapeHtml(scan.activeCount || 0)} / ${escapeHtml(scan.hostCount || 0)}</td>
-      <td>${escapeHtml(scan.openPortTotal || 0)}</td>
-      <td>${escapeHtml(scan.durationSeconds || 0)} c</td>
-      <td><button class="history-open-btn" type="button" data-id="${escapeHtml(scan.id)}">Открыть</button></td>
-    </tr>
-  `).join("");
-
-  if (!$("historyDetails").textContent.trim()) {
-    showHistoryDetails(scans[0].id);
-  }
-}
-
-function showHistoryDetails(id) {
-  const scan = state.history.find((item) => item.id === id);
-  if (!scan) return;
-  $("historyDetails").textContent = prettyJson(scan);
-}
-
-async function loadHistory() {
-  try {
-    const response = await fetch("/api/history");
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "Не удалось загрузить журнал.");
-    state.history = data.scans || [];
-    renderHistory();
-  } catch (error) {
-    $("historyRows").innerHTML = `<tr><td colspan="6" class="empty">${escapeHtml(error.message)}</td></tr>`;
-  }
-}
-
-function exportHistory() {
-  download("scan-history.json", JSON.stringify({ scans: getFilteredHistory() }, null, 2), "application/json");
-}
-
-async function clearHistoryFromUi() {
-  if (!confirm("Очистить журнал сканирований? Инвентарь устройств останется без изменений.")) return;
-
-  const response = await fetch("/api/history-clear", { method: "POST" });
-  const data = await response.json();
-  if (!response.ok) {
-    alert(data.error || "Не удалось очистить журнал.");
-    return;
-  }
-  state.history = [];
-  renderHistory();
+  const csv = rows.map((row) => row.map(quote).join(",")).join("\r\n");
+  download(filename, "\uFEFF" + csv, "text/csv;charset=utf-8");
 }
 
 function resetScanFilters() {
@@ -767,18 +534,19 @@ function resetScanFilters() {
   if (state.lastResult) renderResult(state.lastResult);
 }
 
-function resetInventoryFilters() {
-  $("inventorySearch").value = "";
-  $("inventoryStatusFilter").value = "";
-  $("inventoryCategoryFilter").value = "";
-  $("inventoryOwnerFilter").value = "";
-  $("inventoryLocationFilter").value = "";
-  renderInventory();
-}
-
 async function loadDefaults() {
-  const response = await fetch("/api/defaults");
-  const data = await response.json();
+  const data = await getJson("/api/defaults");
+  state.demo = data.demo;
+  $("localAddress").textContent = location.host;
+  $("demoBanner").hidden = !data.demo;
+  if (data.demo) {
+    for (const id of ["scanBtn", "refreshBtn", "pingBtn", "traceBtn", "dnsBtn", "portBtn", "systemBtn", "arpBtn"]) {
+      $(id).disabled = true;
+    }
+    $("scanTitle").textContent = "Деморежим";
+    $("scanMeta").textContent = "Сетевые команды отключены.";
+    $("systemOutput").textContent = "Сведения о системе недоступны в деморежиме.";
+  }
   $("cidr").value = data.cidr;
   $("ports").value = data.ports.join(", ");
   $("pingHost").value = data.cidr.split("/")[0].replace(/\.0$/, ".1");
@@ -791,7 +559,18 @@ async function runTool(outputId, tool, payload) {
   setOutput(outputId, "Выполняется...");
   try {
     const data = await postTool(tool, payload);
-    if ("output" in data) {
+    if (tool === "subnet") {
+      const pairs = [
+        ["Подсеть", data.cidr], ["Версия", "IPv" + data.ipVersion],
+        ["Всего адресов", data.totalAddresses], ["Адресов узлов", data.usableHosts],
+        ["Первый узел", data.firstHost], ["Последний узел", data.lastHost],
+        ["Маска сети", data.netmask], ["Обратная маска", data.wildcard],
+        ["Адрес сети", data.network],
+        data.broadcast ? ["Broadcast", data.broadcast] : ["Последний адрес", data.lastAddress],
+      ];
+      $(outputId).innerHTML = pairs.map(([label, value]) =>
+        `<div><span>${label}</span><strong>${escapeHtml(value)}</strong></div>`).join("");
+    } else if ("output" in data) {
       setOutput(outputId, data.output || "(нет вывода)");
     } else {
       setOutput(outputId, data);
@@ -829,32 +608,13 @@ $("scanFilterText").addEventListener("input", () => state.lastResult && renderRe
 $("scanFilterPort").addEventListener("input", () => state.lastResult && renderResult(state.lastResult));
 $("scanFilterMode").addEventListener("change", () => state.lastResult && renderResult(state.lastResult));
 $("scanFilterResetBtn").addEventListener("click", resetScanFilters);
-$("inventoryRefreshBtn").addEventListener("click", loadInventory);
-$("inventoryExportBtn").addEventListener("click", exportInventory);
-$("inventorySearch").addEventListener("input", renderInventory);
-$("inventoryStatusFilter").addEventListener("change", renderInventory);
-$("inventoryCategoryFilter").addEventListener("input", renderInventory);
-$("inventoryOwnerFilter").addEventListener("input", renderInventory);
-$("inventoryLocationFilter").addEventListener("input", renderInventory);
-$("inventoryResetBtn").addEventListener("click", resetInventoryFilters);
-$("inventoryRows").addEventListener("click", (event) => {
-  const button = event.target.closest(".save-inventory-btn");
-  if (button) saveInventoryRow(button);
-});
-$("historyRefreshBtn").addEventListener("click", loadHistory);
-$("historyExportBtn").addEventListener("click", exportHistory);
-$("historyClearBtn").addEventListener("click", clearHistoryFromUi);
-$("historySearch").addEventListener("input", renderHistory);
-$("historyRows").addEventListener("click", (event) => {
-  const button = event.target.closest(".history-open-btn");
-  if (button) showHistoryDetails(button.dataset.id);
-});
-document.querySelectorAll("nav a[data-view]").forEach((link) => {
-  link.addEventListener("click", (event) => {
-    event.preventDefault();
-    showView(link.dataset.view);
-  });
-});
+initInventory();
+initHistory();
+function navigate() {
+  const view = location.hash.slice(1);
+  showView(Object.hasOwn(viewMeta, view) ? view : (state.demo ? "inventory" : "scanner"));
+}
+window.addEventListener("hashchange", navigate);
 $("devices").addEventListener("click", (event) => {
   const row = event.target.closest("tr[data-ip]");
   if (!row) return;
@@ -930,5 +690,8 @@ $("themeToggle").addEventListener("click", toggleTheme);
 initTheme();
 updateClock();
 setInterval(updateClock, 1000);
-loadDefaults();
-loadProfiles();
+$("subnetCidr").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") $("subnetBtn").click();
+});
+loadDefaults().catch((error) => { $("scanError").textContent = error.message; })
+  .finally(() => { navigate(); loadProfiles(); });
