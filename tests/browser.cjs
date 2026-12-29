@@ -98,7 +98,7 @@ async function main() {
     const address = line?.match(/http:\/\/127\.0\.0\.1:\d+\/\S*/)?.[0];
     assert.ok(address, "Demo did not print its loopback URL");
     const url = new URL(address);
-    browser = await chromium.launch({ channel: "chrome", timeout: 15000 });
+    browser = await chromium.launch();
     await exercise(browser, url);
     console.log("Demo browser checks passed.");
   } finally {

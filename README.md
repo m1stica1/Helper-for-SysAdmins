@@ -88,10 +88,11 @@ python -m unittest discover -s tests -v
 
 Тесты используют вымышленные данные, временные файлы и HTTP на loopback. Они проверяют параллельную запись, сбои при сохранении, совместимость старых карточек, конфликты правок, журнал, профили, ограничения деморежима и расчёт подсетей.
 
-[Сценарий GitHub Actions](.github/workflows/checks.yml) запускает тесты Python в Windows и Linux. Отдельная проверка в Chrome создаёт и меняет карточку, загружает CSV и JSON, сверяет содержимое журнала и результат расчёта IPv6. Для повторения этой проверки в Linux понадобятся Chrome, Node.js и npm.
+[Сценарий GitHub Actions](.github/workflows/checks.yml) запускает тесты Python в Windows и Linux. Отдельная проверка в Chromium создаёт и меняет карточку, загружает CSV и JSON, сверяет содержимое журнала и результат расчёта IPv6. Для повторения этой проверки в Linux понадобятся Node.js, npm и системные библиотеки Chromium.
 
 ```bash
 npm install --no-save --ignore-scripts --no-package-lock playwright@1.58.2
+./node_modules/.bin/playwright install --only-shell chromium
 node tests/browser.cjs
 ```
 

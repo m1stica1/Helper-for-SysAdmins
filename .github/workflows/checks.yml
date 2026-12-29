@@ -32,7 +32,7 @@ jobs:
         run: python -m unittest discover -s tests -v
 
   browser:
-    name: Demo in Chrome
+    name: Demo in Chromium
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -44,7 +44,9 @@ jobs:
           for file in static/*.js tests/*.cjs; do
             node --check "$file"
           done
-      - name: Test the disposable demo using the runner's Chrome
+      - name: Install matching Playwright and Chromium versions
         run: |
           npm install --no-save --ignore-scripts --no-package-lock --no-audit --no-fund playwright@1.58.2
-          node tests/browser.cjs
+          ./node_modules/.bin/playwright install --only-shell chromium
+      - name: Test the disposable demo
+        run: node tests/browser.cjs
