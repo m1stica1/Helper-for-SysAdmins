@@ -5,3 +5,9 @@ scan_profiles.json
 __pycache__/
 node_modules/
 package-lock.json
+.*.json.*.tmp
+*.pyc
+.venv/
+.env
+.pytest_cache/
+data/

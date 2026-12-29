@@ -21,32 +21,32 @@
         </span>
         <span>Helper for SysAdmins</span>
       </div>
-      <nav>
-        <a class="active" href="#" data-view="scanner">
+      <nav aria-label="Разделы">
+        <a class="active" href="#scanner" data-view="scanner">
           <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 18h16M7 18v-7m5 7V6m5 12v-9"></path><circle cx="7" cy="11" r="2"></circle><circle cx="12" cy="6" r="2"></circle><circle cx="17" cy="9" r="2"></circle></svg></span>
           <span>Сканер</span>
         </a>
-        <a href="#" data-view="inventory">
+        <a href="#inventory" data-view="inventory">
           <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"></path><path d="M7 6v12"></path></svg></span>
           <span>Инвентарь</span>
         </a>
-        <a href="#" data-view="history">
+        <a href="#history" data-view="history">
           <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 8v5l3 2"></path><path d="M5 5v5h5"></path><path d="M5.5 14a7 7 0 1 0 1.8-6.7L5 9.5"></path></svg></span>
           <span>Журнал</span>
         </a>
-        <a href="#" data-view="diagnostics">
+        <a href="#diagnostics" data-view="diagnostics">
           <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 12h4l2-5 4 10 2-5h6"></path></svg></span>
           <span>Диагностика</span>
         </a>
-        <a href="#" data-view="subnet">
+        <a href="#subnet" data-view="subnet">
           <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="6" cy="7" r="2"></circle><circle cx="18" cy="7" r="2"></circle><circle cx="12" cy="17" r="2"></circle><path d="M8 8l3 7m5-7l-3 7m-5 9h8"></path></svg></span>
           <span>Подсети</span>
         </a>
-        <a href="#" data-view="system">
+        <a href="#system" data-view="system">
           <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="2"></rect><path d="M9 20h6m-3-4v4"></path></svg></span>
           <span>Система</span>
         </a>
-        <a href="#" data-view="handbook">
+        <a href="#handbook" data-view="handbook">
           <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 4h9a3 3 0 0 1 3 3v13H8a2 2 0 0 1-2-2V4z"></path><path d="M9 8h6m-6 4h6"></path></svg></span>
           <span>Справочник</span>
         </a>
@@ -55,16 +55,17 @@
         <span class="dot"></span>
         <div>
           <strong>Локально</strong>
-          <small>127.0.0.1</small>
+          <small id="localAddress">127.0.0.1</small>
         </div>
       </div>
     </aside>
 
     <main class="main">
+      <p class="demo-banner" id="demoBanner" hidden>Деморежим · Вымышленные данные. Изменения исчезнут после остановки приложения. Сетевые команды отключены.</p>
       <header class="topbar">
         <div>
           <h1 id="pageTitle">Сканирование сети</h1>
-          <p id="pageSubtitle">Инвентаризация активных IP-адресов в офисном LAN.</p>
+          <p id="pageSubtitle">Обзор устройств в локальной сети.</p>
         </div>
         <div class="topbar-actions">
           <button id="themeToggle" class="theme-toggle" type="button" aria-label="Переключить тему">
@@ -115,7 +116,7 @@
           <div>
             <h2 id="scanTitle">Готово к сканированию</h2>
             <p id="scanMeta">Укажите диапазон и запустите проверку.</p>
-            <p id="scanError" class="error"></p>
+            <p id="scanError" class="error" role="alert"></p>
           </div>
         </div>
         <div class="metric panel">
@@ -163,20 +164,14 @@
             <button id="jsonBtn" type="button">JSON</button>
           </div>
         </div>
-        <div class="winbox-strip" aria-label="WinBox style source selector">
+        <div class="winbox-strip">
           <span class="winbox-status-icon" aria-hidden="true"></span>
-          <label for="neighborSource">Select from:</label>
-          <select id="neighborSource">
-            <option>Neighbors</option>
-            <option>Managed Inventory</option>
-            <option>Last Scan</option>
-          </select>
-          <span id="neighborSelectedCount" class="neighbor-selected-count">0 selected</span>
+          <span id="neighborSelectedCount" class="neighbor-selected-count">Выбрано 0</span>
           <div class="neighbor-actions">
-            <button id="neighborInspectBtn" type="button" disabled>Inspect</button>
-            <button id="neighborNameBtn" type="button" disabled>Set Identity</button>
+            <button id="neighborInspectBtn" type="button" disabled>Карточка</button>
+            <button id="neighborNameBtn" type="button" disabled>Название</button>
             <button id="neighborPingBtn" type="button" disabled>Ping</button>
-            <button id="neighborCopyBtn" type="button" disabled>Copy</button>
+            <button id="neighborCopyBtn" type="button" disabled>Копировать</button>
           </div>
         </div>
         <div class="table-wrap">
@@ -184,105 +179,120 @@
             <thead>
               <tr>
                 <th class="check-col"><input id="neighborSelectAll" type="checkbox" aria-label="Выбрать все" /></th>
-                <th><button class="sort-header" type="button" data-sort="mac">MAC Address</button></th>
-                <th><button class="sort-header" type="button" data-sort="ip">IP Address</button></th>
-                <th><button class="sort-header" type="button" data-sort="identity">Identity</button></th>
-                <th><button class="sort-header" type="button" data-sort="version">Version</button></th>
-                <th><button class="sort-header" type="button" data-sort="board">Board</button></th>
-                <th><button class="sort-header" type="button" data-sort="uptime">Uptime</button></th>
-                <th><button class="sort-header" type="button" data-sort="port">Board's Port</button></th>
+                <th><button class="sort-header" type="button" data-sort="mac">MAC</button></th>
+                <th><button class="sort-header" type="button" data-sort="ip">IP-адрес</button></th>
+                <th><button class="sort-header" type="button" data-sort="identity">Название</button></th>
+                <th><button class="sort-header" type="button" data-sort="port">TCP-порты</button></th>
               </tr>
             </thead>
             <tbody id="devices">
               <tr>
-                <td colspan="8" class="empty">Данных пока нет</td>
+                <td colspan="5" class="empty">Данных пока нет</td>
               </tr>
             </tbody>
           </table>
         </div>
         <section id="neighborInspector" class="neighbor-inspector" hidden>
           <div>
-            <span class="inspector-label">Device inspector</span>
+            <span class="inspector-label">Устройство</span>
             <h3 id="neighborInspectorTitle">-</h3>
             <p id="neighborInspectorMeta">-</p>
           </div>
           <label>
-            Identity
-            <input id="neighborIdentityInput" placeholder="Например: MikroTik core router" />
+            Название
+            <input id="neighborIdentityInput" maxlength="80" placeholder="Например: MikroTik core router" />
           </label>
           <div class="inspector-fields">
             <span><strong>MAC</strong><small id="neighborInspectorMac">-</small></span>
-            <span><strong>Ports</strong><small id="neighborInspectorPorts">-</small></span>
-            <span><strong>Seen</strong><small id="neighborInspectorSeen">-</small></span>
+            <span><strong>Порты</strong><small id="neighborInspectorPorts">-</small></span>
+            <span><strong>Обнаружено</strong><small id="neighborInspectorSeen">-</small></span>
           </div>
           <div class="inspector-actions">
-            <button id="neighborSaveIdentityBtn" class="primary" type="button">Save Identity</button>
-            <button id="neighborCloseInspectorBtn" type="button">Close</button>
+            <button id="neighborSaveIdentityBtn" class="primary" type="button">Сохранить</button>
+            <button id="neighborCloseInspectorBtn" type="button">Закрыть</button>
           </div>
         </section>
       </section>
       </section>
 
       <section class="view" id="inventoryView">
+        <div class="inventory-stats" aria-label="Сводка инвентаря">
+          <div class="panel"><span>Всего устройств</span><strong id="statTotal">—</strong></div>
+          <div class="panel"><span>В работе</span><strong id="statActive">—</strong></div>
+          <div class="panel"><span>На обслуживании</span><strong id="statService">—</strong></div>
+          <div class="panel"><span>Без владельца</span><strong id="statUnassigned">—</strong></div>
+        </div>
         <section class="panel inventory-toolbar">
-          <label>
-            Поиск
-            <input id="inventorySearch" placeholder="IP, название, владелец, локация" />
+          <label>Поиск
+            <input id="inventorySearch" type="search" placeholder="Название, IP, MAC, заметка…" />
           </label>
-          <label>
-            Статус
+          <label>Статус
             <select id="inventoryStatusFilter">
-              <option value="">Все</option>
-              <option value="active">active</option>
-              <option value="reserved">reserved</option>
-              <option value="maintenance">maintenance</option>
-              <option value="retired">retired</option>
-              <option value="empty">не задан</option>
+              <option value="">Все статусы</option>
+              <option value="active">В работе</option>
+              <option value="reserved">В резерве</option>
+              <option value="maintenance">Обслуживание</option>
+              <option value="retired">Списано</option>
+              <option value="empty">Не задан</option>
             </select>
           </label>
-          <label>
-            Тип
-            <input id="inventoryCategoryFilter" placeholder="ПК, принтер" />
-          </label>
-          <label>
-            Владелец
-            <input id="inventoryOwnerFilter" placeholder="IT" />
-          </label>
-          <label>
-            Локация
-            <input id="inventoryLocationFilter" placeholder="Кабинет" />
-          </label>
-          <button id="inventoryRefreshBtn" class="primary" type="button">Обновить</button>
+          <button id="inventoryFilterBtn" aria-controls="extraFilters" aria-expanded="false" type="button">Фильтры</button>
           <button id="inventoryResetBtn" type="button">Сбросить</button>
-          <button id="inventoryExportBtn" type="button">JSON</button>
+          <button id="inventoryAddBtn" class="primary" type="button">+ Устройство</button>
+          <div id="extraFilters" hidden>
+            <label>Тип<input id="inventoryCategoryFilter" placeholder="ПК, принтер" /></label>
+            <label>Владелец<input id="inventoryOwnerFilter" placeholder="Имя или отдел" /></label>
+            <label>Локация<input id="inventoryLocationFilter" placeholder="Кабинет" /></label>
+          </div>
         </section>
         <section class="results">
           <div class="results-head">
-            <h2>Карточки устройств</h2>
-            <span id="inventoryCount" class="muted-count">0 устройств</span>
+            <h2>Устройства</h2>
+            <span id="inventoryCount" class="muted-count" aria-live="polite"></span>
+            <div class="actions">
+              <button id="inventoryRefreshBtn" type="button">Обновить</button>
+              <button id="inventoryExportBtn" type="button" title="Экспорт показанных карточек">JSON</button>
+              <button id="inventoryCsvBtn" type="button" title="Экспорт показанных карточек">CSV</button>
+            </div>
           </div>
+          <p id="inventoryMessage" role="status" class="notice"></p>
           <div class="table-wrap">
             <table class="inventory-table">
               <thead>
                 <tr>
                   <th>Устройство</th>
-                  <th>Адреса</th>
-                  <th>Тип</th>
-                  <th>Владелец</th>
-                  <th>Локация</th>
+                  <th>IP и MAC</th>
+                  <th>Владелец и локация</th>
                   <th>Статус</th>
-                  <th>Заметки</th>
-                  <th>Учет</th>
+                  <th>Последняя отметка</th>
+                  <th><span class="sr-only">Действия</span></th>
                 </tr>
               </thead>
-              <tbody id="inventoryRows">
-                <tr>
-                  <td colspan="8" class="empty">Инвентарь заполнится после первого сканирования</td>
-                </tr>
-              </tbody>
+              <tbody id="inventoryRows"></tbody>
             </table>
           </div>
         </section>
+        <dialog id="inventoryDialog" aria-labelledby="cardTitle">
+          <form id="cardForm">
+            <h2 id="cardTitle">Новое устройство</h2>
+            <div class="card-fields">
+              <label>IP-адрес<input name="ip" required maxlength="45" placeholder="192.168.10.25" /></label>
+              <label>MAC-адрес<input name="mac" maxlength="17" placeholder="AA:BB:CC:DD:EE:FF" /></label>
+              <label>Название<input name="device_name" maxlength="500" /></label>
+              <label>Тип<input name="category" maxlength="500" placeholder="Ноутбук" /></label>
+              <label>Владелец<input name="owner" maxlength="500" /></label>
+              <label>Локация<input name="location" maxlength="500" /></label>
+              <label class="wide">Статус<select name="status"></select></label>
+              <label class="wide">Заметки<textarea name="notes" rows="3" maxlength="500"></textarea></label>
+            </div>
+            <p id="cardSeen" class="muted-count"></p>
+            <p id="cardError" role="alert" class="error"></p>
+            <div class="actions">
+              <button type="button" id="cardCancel">Отмена</button>
+              <button type="submit" class="primary" id="cardSave">Сохранить</button>
+            </div>
+          </form>
+        </dialog>
       </section>
 
       <section class="view" id="historyView">
@@ -295,6 +305,7 @@
           <button id="historyExportBtn" type="button">JSON</button>
           <button id="historyClearBtn" type="button">Очистить</button>
         </section>
+        <p id="historyMessage" role="status" class="notice"></p>
         <section class="history-layout">
           <div class="results">
             <div class="results-head">
@@ -389,7 +400,7 @@
           <button id="subnetBtn" class="primary" type="button">Рассчитать</button>
         </section>
         <section class="panel info-panel">
-          <pre id="subnetOutput" class="output large"></pre>
+          <div id="subnetOutput" aria-live="polite">Введите диапазон IPv4 или IPv6, например 192.168.1.0/24 или 2001:db8::/64.</div>
         </section>
       </section>
 
@@ -444,6 +455,8 @@
       </section>
     </main>
 
+    <script src="/inventory.js"></script>
+    <script src="/history.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

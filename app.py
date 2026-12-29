@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import csv
 import ipaddress
 import json
 import os
@@ -10,6 +9,7 @@ import platform
 import re
 import socket
 import subprocess
+import tempfile
 import time
 from dataclasses import asdict, dataclass
 from datetime import datetime
@@ -17,6 +17,11 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Iterable
 from urllib.parse import urlparse
+from uuid import uuid4
+
+from inventory import ConflictError, edit_record, merge_observations, name_index, normalize_records
+from storage import StorageError, locked, parse_json, read_store, write_store
+from subnet import tool_subnet
 
 
 ROOT = Path(__file__).resolve().parent
@@ -43,69 +48,48 @@ class Device:
     last_seen: str
 
 
+def set_data_directory(directory: Path) -> None:
+    global NAMES_FILE, INVENTORY_FILE, PROFILES_FILE, HISTORY_FILE
+    base = directory.resolve()
+    if base.is_relative_to(STATIC_DIR.resolve()):
+        raise ValueError("Каталог данных не должен находиться в static.")
+    base.mkdir(parents=True, exist_ok=True)
+    NAMES_FILE = base / "device_names.json"
+    INVENTORY_FILE = base / "inventory.json"
+    HISTORY_FILE = base / "scan_history.json"
+    PROFILES_FILE = base / "scan_profiles.json"
+
+
+@locked
 def load_device_names() -> dict:
-    if not NAMES_FILE.exists():
-        return {"by_ip": {}, "by_mac": {}}
-    try:
-        with NAMES_FILE.open("r", encoding="utf-8") as file:
-            data = json.load(file)
-    except (OSError, json.JSONDecodeError):
-        return {"by_ip": {}, "by_mac": {}}
-
-    return {
-        "by_ip": dict(data.get("by_ip", {})),
-        "by_mac": dict(data.get("by_mac", {})),
-    }
-
-
-def save_device_names(names: dict) -> None:
-    normalized = {
-        "by_ip": dict(names.get("by_ip", {})),
-        "by_mac": dict(names.get("by_mac", {})),
-    }
-    with NAMES_FILE.open("w", encoding="utf-8") as file:
-        json.dump(normalized, file, ensure_ascii=False, indent=2, sort_keys=True)
+    legacy = read_store(NAMES_FILE, {"by_ip": {}, "by_mac": {}})
+    return name_index(legacy, load_inventory()["devices"])
 
 
 def load_inventory() -> dict:
-    if not INVENTORY_FILE.exists():
-        return {"devices": {}}
+    data = read_store(INVENTORY_FILE, {"devices": {}})
     try:
-        with INVENTORY_FILE.open("r", encoding="utf-8") as file:
-            data = json.load(file)
-    except (OSError, json.JSONDecodeError):
-        return {"devices": {}}
-    return {"devices": dict(data.get("devices", {}))}
-
-
-def save_inventory(inventory: dict) -> None:
-    normalized = {"devices": dict(inventory.get("devices", {}))}
-    with INVENTORY_FILE.open("w", encoding="utf-8") as file:
-        json.dump(normalized, file, ensure_ascii=False, indent=2, sort_keys=True)
+        data["devices"] = normalize_records(data["devices"])
+    except ValueError as exc:
+        raise StorageError("Проверьте формат и дубликаты карточек в inventory.json.") from exc
+    return data
 
 
 def load_history() -> dict:
-    if not HISTORY_FILE.exists():
-        return {"scans": []}
-    try:
-        with HISTORY_FILE.open("r", encoding="utf-8") as file:
-            data = json.load(file)
-    except (OSError, json.JSONDecodeError):
-        return {"scans": []}
-    return {"scans": list(data.get("scans", []))}
+    return read_store(HISTORY_FILE, {"scans": []})
 
 
+@locked
 def save_history(history: dict) -> None:
-    scans = list(history.get("scans", []))[:MAX_HISTORY_ITEMS]
-    with HISTORY_FILE.open("w", encoding="utf-8") as file:
-        json.dump({"scans": scans}, file, ensure_ascii=False, indent=2)
+    write_store(HISTORY_FILE, {**history, "scans": history["scans"][:MAX_HISTORY_ITEMS]})
 
 
+@locked
 def append_scan_history(result: dict) -> None:
     devices = result.get("devices", [])
     open_port_total = sum(len(device.get("open_ports", [])) for device in devices)
     entry = {
-        "id": result.get("scannedAt", datetime.now().isoformat(timespec="seconds")),
+        "id": uuid4().hex,
         "cidr": result.get("cidr"),
         "hostCount": result.get("hostCount", 0),
         "activeCount": result.get("activeCount", 0),
@@ -121,8 +105,11 @@ def append_scan_history(result: dict) -> None:
     save_history(history)
 
 
+@locked
 def clear_history() -> None:
-    save_history({"scans": []})
+    history = load_history()
+    history["scans"] = []
+    save_history(history)
 
 
 def default_profiles() -> list[dict]:
@@ -157,23 +144,15 @@ def default_profiles() -> list[dict]:
     ]
 
 
+@locked
 def load_profiles() -> dict:
     if not PROFILES_FILE.exists():
-        profiles = default_profiles()
-        save_profiles({"profiles": profiles})
-        return {"profiles": profiles}
-    try:
-        with PROFILES_FILE.open("r", encoding="utf-8") as file:
-            data = json.load(file)
-    except (OSError, json.JSONDecodeError):
-        return {"profiles": default_profiles()}
-    return {"profiles": list(data.get("profiles", []))}
+        save_profiles({"profiles": default_profiles()})
+    return read_store(PROFILES_FILE, {"profiles": []})
 
 
 def save_profiles(data: dict) -> None:
-    profiles = list(data.get("profiles", []))
-    with PROFILES_FILE.open("w", encoding="utf-8") as file:
-        json.dump({"profiles": profiles}, file, ensure_ascii=False, indent=2)
+    write_store(PROFILES_FILE, data)
 
 
 def slugify(value: str) -> str:
@@ -181,8 +160,11 @@ def slugify(value: str) -> str:
     return slug or f"profile-{int(time.time())}"
 
 
+@locked
 def upsert_profile(payload: dict) -> dict:
-    name = str(payload.get("name", "")).strip()
+    if not all(isinstance(payload.get(key, ""), str) for key in ("name", "id")):
+        raise ValueError("Проверьте название и идентификатор профиля.")
+    name = payload.get("name", "").strip()
     cidr = str(payload.get("cidr", "")).strip()
     ports = parse_ports(payload.get("ports"))
     timeout_ms = int(payload.get("timeoutMs", 700))
@@ -190,11 +172,12 @@ def upsert_profile(payload: dict) -> dict:
 
     if not name:
         raise ValueError("Название профиля обязательно.")
-    validate_network(cidr, allow_public=False)
+    validate_network(cidr)
     if not 100 <= timeout_ms <= 5000:
         raise ValueError("Таймаут должен быть от 100 до 5000 мс.")
 
-    profile_id = str(payload.get("id", "")).strip() or slugify(name)
+    requested_id = payload.get("id", "").strip()
+    profile_id = requested_id or slugify(name)
     profile = {
         "id": profile_id,
         "name": name,
@@ -206,6 +189,11 @@ def upsert_profile(payload: dict) -> dict:
     }
 
     data = load_profiles()
+    if requested_id and not any(p["id"] == requested_id for p in data["profiles"]):
+        raise ConflictError("Профиль удалён. Обновите список профилей.")
+    if any(p["id"] != requested_id and (p["id"] == profile_id or p["name"].casefold() == name.casefold())
+           for p in data["profiles"]):
+        raise ConflictError("Профиль с таким названием уже существует.")
     profiles = [item for item in data.get("profiles", []) if item.get("id") != profile_id]
     profiles.append(profile)
     data["profiles"] = sorted(profiles, key=lambda item: item.get("name", ""))
@@ -213,98 +201,61 @@ def upsert_profile(payload: dict) -> dict:
     return profile
 
 
+@locked
 def delete_profile(profile_id: str) -> dict:
     data = load_profiles()
     profiles = [item for item in data.get("profiles", []) if item.get("id") != profile_id]
+    if len(profiles) == len(data["profiles"]):
+        raise ConflictError("Профиль уже удалён. Обновите список профилей.")
     data["profiles"] = profiles
     save_profiles(data)
     return data
 
 
-def inventory_key(ip: str, mac: str | None = None) -> str:
-    return f"mac:{mac}" if mac else f"ip:{ip}"
-
-
+@locked
 def merge_scan_into_inventory(devices: list[Device]) -> None:
-    if not devices:
-        return
-
-    inventory = load_inventory()
-    records = inventory.setdefault("devices", {})
-    now = datetime.now().isoformat(timespec="seconds")
-
-    for device in devices:
-        key = inventory_key(device.ip, device.mac)
-        fallback_key = inventory_key(device.ip)
-        record = records.get(key) or records.get(fallback_key) or {}
-        if fallback_key in records and key != fallback_key:
-            records.pop(fallback_key, None)
-
-        record.update({
-            "key": key,
-            "ip": device.ip,
-            "mac": device.mac,
-            "device_name": device.device_name,
-            "name_source": device.name_source,
-            "hostname": device.hostname,
-            "last_latency_ms": device.latency_ms,
-            "open_ports": device.open_ports,
-            "last_seen": device.last_seen,
-            "updated_at": now,
-        })
-        record.setdefault("first_seen", device.last_seen)
-        record.setdefault("category", "")
-        record.setdefault("owner", "")
-        record.setdefault("location", "")
-        record.setdefault("notes", "")
-        record["seen_count"] = int(record.get("seen_count", 0)) + 1
-        records[key] = record
-
-    save_inventory(inventory)
+    if devices:
+        inventory = load_inventory()
+        merge_observations(inventory["devices"], devices)
+        write_store(INVENTORY_FILE, inventory)
 
 
 def inventory_list() -> list[dict]:
-    records = load_inventory().get("devices", {})
-    return sorted(records.values(), key=lambda item: (item.get("device_name") or item.get("ip") or ""))
+    records = load_inventory()["devices"]
+    return sorted(records.values(), key=lambda item: (item.get("device_name") or item["ip"]).casefold())
 
 
+@locked
 def update_inventory_item(payload: dict) -> dict:
-    ip = str(payload.get("ip", "")).strip()
-    mac = str(payload.get("mac", "")).strip().upper() or None
-    key = str(payload.get("key", "")).strip() or inventory_key(ip, mac)
-
-    if not ip:
-        raise ValueError("IP-адрес обязателен.")
-    ipaddress.ip_address(ip)
-
-    allowed = {"device_name", "category", "owner", "location", "notes", "status"}
     inventory = load_inventory()
-    records = inventory.setdefault("devices", {})
-    record = records.get(key) or {"key": key, "ip": ip, "mac": mac, "first_seen": datetime.now().isoformat(timespec="seconds"), "seen_count": 0}
-
-    record["ip"] = ip
-    record["mac"] = mac
-    for field in allowed:
-        if field in payload:
-            value = str(payload.get(field, "")).strip()
-            if len(value) > 500:
-                raise ValueError(f"Поле {field} слишком длинное.")
-            record[field] = value
-
-    record["updated_at"] = datetime.now().isoformat(timespec="seconds")
-    records[key] = record
-    save_inventory(inventory)
+    record = edit_record(inventory["devices"], payload)
+    write_store(INVENTORY_FILE, inventory)
     return record
+
+
+@locked
+def update_device_name(payload: dict) -> dict:
+    name = payload.get("name")
+    if not isinstance(name, str) or len(name.strip()) > 80:
+        raise ValueError("Название устройства должно быть не длиннее 80 символов.")
+    legacy = read_store(NAMES_FILE, {"by_ip": {}, "by_mac": {}})
+    inventory = load_inventory()
+    device = edit_record(inventory["devices"], {
+        "ip": payload.get("ip"), "mac": payload.get("mac"), "device_name": name,
+    })
+    names = name_index(legacy, inventory["devices"])
+    write_store(INVENTORY_FILE, inventory)
+    return {"ok": True, "device": device, "names": names}
 
 
 def choose_device_name(ip: str, mac: str | None, hostname: str | None, netbios_name: str | None, names: dict) -> tuple[str | None, str | None]:
     by_ip = names.get("by_ip", {})
     by_mac = names.get("by_mac", {})
 
-    if ip in by_ip and by_ip[ip].strip():
-        return by_ip[ip].strip(), "manual_ip"
     if mac and mac in by_mac and by_mac[mac].strip():
         return by_mac[mac].strip(), "manual_mac"
+    if ip in by_ip and by_ip[ip].strip():
+        return by_ip[ip].strip(), "manual_ip"
     if netbios_name:
         return netbios_name, "netbios"
     if hostname:
@@ -333,8 +284,21 @@ def guess_local_cidr() -> str:
 
 
 def read_json_body(handler: SimpleHTTPRequestHandler) -> dict:
-    length = int(handler.headers.get("Content-Length", "0"))
-    return json.loads(handler.rfile.read(length) or b"{}")
+    if handler.headers.get_content_type() != "application/json":
+        raise ValueError("Ожидается запрос в формате JSON.")
+    lengths = handler.headers.get_all("Content-Length", [])
+    if len(lengths) != 1 or not lengths[0].isdecimal() or "Transfer-Encoding" in handler.headers:
+        raise ValueError("Некорректный размер запроса.")
+    size = int(lengths[0])
+    if not 0 < size <= 65536:
+        raise ValueError("Допустимый размер запроса — от 1 байта до 64 КиБ.")
+    try:
+        data = parse_json(handler.rfile.read(size))
+    except (ValueError, RecursionError) as exc:
+        raise ValueError("Некорректный JSON.") from exc
+    if not isinstance(data, dict):
+        raise ValueError("Ожидается JSON-объект.")
+    return data
 
 
 def run_command(command: list[str], timeout: int = 12) -> dict:
@@ -366,7 +330,7 @@ def validate_host(value: str) -> str:
         raise ValueError("Укажите хост или IP-адрес.")
     if len(host) > 253:
         raise ValueError("Слишком длинное имя хоста.")
-    if not re.fullmatch(r"[A-Za-z0-9А-Яа-яёЁ._:-]+", host):
+    if host.startswith("-") or not re.fullmatch(r"[A-Za-z0-9А-Яа-яёЁ._:-]+", host):
         raise ValueError("Хост содержит недопустимые символы.")
     return host
 
@@ -387,7 +351,7 @@ def parse_ports(raw_ports: str | Iterable[int] | None) -> list[int]:
     return unique
 
 
-def validate_network(cidr: str, allow_public: bool) -> ipaddress.IPv4Network:
+def validate_network(cidr: str) -> ipaddress.IPv4Network:
     try:
         network = ipaddress.ip_network(cidr, strict=False)
     except ValueError as exc:
@@ -399,8 +363,9 @@ def validate_network(cidr: str, allow_public: bool) -> ipaddress.IPv4Network:
     if network.num_addresses > MAX_HOSTS:
         raise ValueError(f"Диапазон слишком большой: {network.num_addresses} адресов. Максимум: {MAX_HOSTS}.")
 
-    if not allow_public and not (network.is_private or network.is_loopback):
-        raise ValueError("По умолчанию можно сканировать только приватные сети. Включите allowPublic осознанно.")
+    private = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8")
+    if not any(network.subnet_of(ipaddress.ip_network(block)) for block in private):
+        raise ValueError("Разрешены только частные сети RFC 1918 и loopback.")
 
     return network
 
@@ -509,8 +474,8 @@ async def scan_one(ip: str, ports: list[int], timeout_ms: int, semaphore: asynci
         )
 
 
-async def scan_network(cidr: str, ports: list[int], timeout_ms: int, concurrency: int, allow_public: bool) -> dict:
-    network = validate_network(cidr, allow_public)
+async def scan_network(cidr: str, ports: list[int], timeout_ms: int, concurrency: int) -> dict:
+    network = validate_network(cidr)
     hosts = [str(ip) for ip in network.hosts()]
     semaphore = asyncio.Semaphore(max(1, min(concurrency, 256)))
     names = load_device_names()
@@ -585,22 +550,6 @@ def tool_dns(host: str) -> dict:
     }
 
 
-def tool_subnet(cidr: str) -> dict:
-    network = validate_network(cidr, allow_public=False)
-    hosts = list(network.hosts())
-    return {
-        "cidr": str(network),
-        "network": str(network.network_address),
-        "broadcast": str(network.broadcast_address),
-        "netmask": str(network.netmask),
-        "wildcard": str(network.hostmask),
-        "prefixLength": network.prefixlen,
-        "totalAddresses": network.num_addresses,
-        "usableHosts": len(hosts),
-        "firstHost": str(hosts[0]) if hosts else None,
-        "lastHost": str(hosts[-1]) if hosts else None,
-        "isPrivate": network.is_private,
-    }
 
 
 def parse_arp_table() -> list[dict]:
@@ -646,161 +595,116 @@ class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(STATIC_DIR), **kwargs)
 
+    def end_headers(self) -> None:
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+        super().end_headers()
+
     def do_GET(self) -> None:
-        parsed = urlparse(self.path)
-        if parsed.path == "/api/defaults":
-            self.send_json({"cidr": guess_local_cidr(), "ports": DEFAULT_PORTS})
-            return
-        if parsed.path == "/api/names":
-            self.send_json(load_device_names())
-            return
-        if parsed.path == "/api/inventory":
-            self.send_json({"devices": inventory_list()})
-            return
-        if parsed.path == "/api/history":
-            self.send_json(load_history())
-            return
-        if parsed.path == "/api/profiles":
-            self.send_json(load_profiles())
-            return
-        if parsed.path == "/api/tools/system":
-            self.send_json(local_system_info())
-            return
-        if parsed.path == "/favicon.ico":
+        path = urlparse(self.path).path
+        if path.startswith("/api/"):
+            self.handle_api(path)
+        elif path == "/favicon.ico":
             self.send_response(204)
             self.end_headers()
-            return
-        if parsed.path == "/":
-            self.path = "/index.html"
-        super().do_GET()
+        else:
+            super().do_GET()
 
     def do_POST(self) -> None:
-        parsed = urlparse(self.path)
-        if parsed.path == "/api/device-name":
-            self.save_device_name()
-            return
-        if parsed.path == "/api/inventory-item":
-            self.save_inventory_item()
-            return
-        if parsed.path == "/api/history-clear":
-            clear_history()
-            self.send_json({"ok": True, "scans": []})
-            return
-        if parsed.path == "/api/profile":
-            self.save_profile()
-            return
-        if parsed.path == "/api/profile-delete":
-            payload = read_json_body(self)
-            self.send_json(delete_profile(str(payload.get("id", "")).strip()))
-            return
-        if parsed.path.startswith("/api/tools/"):
-            self.run_tool(parsed.path.rsplit("/", 1)[-1])
-            return
-        if parsed.path != "/api/scan":
-            self.send_error(404)
-            return
+        self.handle_api(urlparse(self.path).path)
 
+    def handle_api(self, path: str) -> None:
+        port = self.server.server_port
+        suffix = "" if port == 80 else f":{port}"
+        hosts = {f"{host}{suffix}" for host in ("localhost", self.server.server_address[0])}
+        host = self.headers.get("Host", "").lower()
+        origin = self.headers.get("Origin")
+        if host not in hosts or (origin and origin.lower() != f"http://{host}") or self.headers.get("Sec-Fetch-Site") == "cross-site":
+            self.send_json({"error": "Откройте приложение по его локальному адресу."}, 403)
+            return
         try:
-            payload = read_json_body(self)
-            cidr = str(payload.get("cidr", "")).strip()
-            ports = parse_ports(payload.get("ports"))
-            timeout_ms = int(payload.get("timeoutMs", 700))
-            concurrency = int(payload.get("concurrency", 96))
-            allow_public = bool(payload.get("allowPublic", False))
+            if self.command == "POST":
+                data = self.post_api(path, read_json_body(self))
+            else:
+                data = self.get_api(path)
+        except ConflictError as exc:
+            self.send_json({"error": str(exc)}, 409)
+        except StorageError as exc:
+            self.send_json({"error": str(exc)}, 500)
+        except ValueError as exc:
+            self.send_json({"error": str(exc)}, 400)
+        except (OverflowError, TypeError):
+            self.send_json({"error": "Проверьте значения полей."}, 400)
+        except Exception as exc:
+            self.log_error("API error: %r", exc)
+            self.send_json({"error": "Не удалось выполнить запрос. Проверьте журнал приложения."}, 500)
+        else:
+            if data is None:
+                self.send_json({"error": "Неизвестный метод API."}, 404)
+            else:
+                self.send_json(data)
 
-            if not cidr:
-                raise ValueError("Укажите CIDR-диапазон, например 192.168.1.0/24.")
+    @property
+    def demo(self) -> bool:
+        return getattr(self.server, "demo", False)
+
+    def get_api(self, path: str) -> dict | None:
+        if path == "/api/defaults":
+            return {"cidr": "192.168.10.0/24" if self.demo else guess_local_cidr(),
+                    "ports": DEFAULT_PORTS, "demo": self.demo}
+        if path == "/api/names":
+            return load_device_names()
+        if path == "/api/inventory":
+            return {"devices": inventory_list()}
+        if path == "/api/history":
+            return load_history()
+        if path == "/api/profiles":
+            return load_profiles()
+        if path == "/api/tools/system":
+            if self.demo:
+                raise ValueError("Сведения о системе недоступны в деморежиме.")
+            return local_system_info()
+        return None
+
+    def post_api(self, path: str, payload: dict) -> dict | None:
+        if path == "/api/device-name":
+            return update_device_name(payload)
+        if path == "/api/inventory-item":
+            return {"ok": True, "device": update_inventory_item(payload)}
+        if path == "/api/history-clear":
+            clear_history()
+            return {"ok": True, "scans": []}
+        if path == "/api/profile":
+            profile = upsert_profile(payload)
+            return {"ok": True, "profile": profile, "profiles": load_profiles()["profiles"]}
+        if path == "/api/profile-delete":
+            return delete_profile(str(payload.get("id", "")).strip())
+        if path == "/api/tools/subnet":
+            return tool_subnet(payload.get("cidr"))
+        if self.demo:
+            raise ValueError("Сетевые и системные команды недоступны в деморежиме.")
+        if path == "/api/tools/arp":
+            return {"rows": parse_arp_table()}
+        host = str(payload.get("host", ""))
+        if path == "/api/tools/ping":
+            return tool_ping(host, int(payload.get("count", 4)))
+        if path == "/api/tools/trace":
+            return tool_trace(host)
+        if path == "/api/tools/dns":
+            return tool_dns(host)
+        if path in ("/api/tools/ports", "/api/scan"):
+            timeout_ms = int(payload.get("timeoutMs", 900 if path.endswith("ports") else 700))
             if not 100 <= timeout_ms <= 5000:
                 raise ValueError("Таймаут должен быть от 100 до 5000 мс.")
-
-            result = asyncio.run(scan_network(cidr, ports, timeout_ms, concurrency, allow_public))
-            self.send_json(result)
-        except ValueError as exc:
-            self.send_json({"error": str(exc)}, status=400)
-        except Exception as exc:
-            self.send_json({"error": f"Ошибка сканирования: {exc}"}, status=500)
-
-    def save_device_name(self) -> None:
-        try:
-            payload = read_json_body(self)
-            ip = str(payload.get("ip", "")).strip()
-            mac = str(payload.get("mac", "")).strip().upper()
-            name = str(payload.get("name", "")).strip()
-
-            if not ip:
-                raise ValueError("IP-адрес обязателен.")
-            ipaddress.ip_address(ip)
-            if len(name) > 80:
-                raise ValueError("Название устройства должно быть не длиннее 80 символов.")
-
-            names = load_device_names()
-            if name:
-                names.setdefault("by_ip", {})[ip] = name
-                if mac:
-                    names.setdefault("by_mac", {})[mac] = name
-            else:
-                names.setdefault("by_ip", {}).pop(ip, None)
-                if mac:
-                    names.setdefault("by_mac", {}).pop(mac, None)
-
-            save_device_names(names)
-            if name:
-                update_inventory_item({"ip": ip, "mac": mac, "device_name": name})
-            self.send_json({"ok": True, "names": names})
-        except ValueError as exc:
-            self.send_json({"error": str(exc)}, status=400)
-        except Exception as exc:
-            self.send_json({"error": f"Не удалось сохранить название устройства: {exc}"}, status=500)
-
-    def save_inventory_item(self) -> None:
-        try:
-            record = update_inventory_item(read_json_body(self))
-            self.send_json({"ok": True, "device": record})
-        except ValueError as exc:
-            self.send_json({"error": str(exc)}, status=400)
-        except Exception as exc:
-            self.send_json({"error": f"Не удалось сохранить карточку: {exc}"}, status=500)
-
-    def save_profile(self) -> None:
-        try:
-            profile = upsert_profile(read_json_body(self))
-            self.send_json({"ok": True, "profile": profile, "profiles": load_profiles().get("profiles", [])})
-        except ValueError as exc:
-            self.send_json({"error": str(exc)}, status=400)
-        except Exception as exc:
-            self.send_json({"error": f"Не удалось сохранить профиль: {exc}"}, status=500)
-
-    def run_tool(self, tool_name: str) -> None:
-        try:
-            payload = read_json_body(self)
-
-            if tool_name == "ping":
-                self.send_json(tool_ping(str(payload.get("host", "")), int(payload.get("count", 4))))
-                return
-            if tool_name == "trace":
-                self.send_json(tool_trace(str(payload.get("host", ""))))
-                return
-            if tool_name == "dns":
-                self.send_json(tool_dns(str(payload.get("host", ""))))
-                return
-            if tool_name == "ports":
-                host = validate_host(str(payload.get("host", "")))
-                ports = parse_ports(payload.get("ports"))
-                result = asyncio.run(check_ports_for_host(host, ports, int(payload.get("timeoutMs", 900))))
-                self.send_json({"host": host, "ports": result})
-                return
-            if tool_name == "subnet":
-                self.send_json(tool_subnet(str(payload.get("cidr", ""))))
-                return
-            if tool_name == "arp":
-                self.send_json({"rows": parse_arp_table()})
-                return
-
-            self.send_error(404)
-        except ValueError as exc:
-            self.send_json({"error": str(exc)}, status=400)
-        except Exception as exc:
-            self.send_json({"error": f"Ошибка инструмента: {exc}"}, status=500)
+            ports = parse_ports(payload.get("ports"))
+            if path == "/api/tools/ports":
+                host = validate_host(host)
+                return {"host": host, "ports": asyncio.run(check_ports_for_host(host, ports, timeout_ms))}
+            cidr = str(payload.get("cidr", "")).strip()
+            concurrency = int(payload.get("concurrency", 96))
+            return asyncio.run(scan_network(cidr, ports, timeout_ms, concurrency))
+        return None
 
     def send_json(self, data: dict, status: int = 200) -> None:
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -815,15 +719,43 @@ class Handler(SimpleHTTPRequestHandler):
             super().log_message(format, *args)
 
 
+def serve(host: str, port: int, demo: bool = False) -> None:
+    with ThreadingHTTPServer((host, port), Handler) as server:
+        server.demo = demo
+        page = "/#inventory" if demo else "/"
+        print(f"Helper for SysAdmins — http://{host}:{server.server_port}{page}", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Office network scanner")
+    parser = argparse.ArgumentParser(description="Helper for SysAdmins")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--data-dir", type=Path, default=ROOT, help="Local JSON directory")
+    mode.add_argument("--demo", action="store_true", help="Temporary sample inventory, no network commands")
     args = parser.parse_args()
-
-    server = ThreadingHTTPServer((args.host, args.port), Handler)
-    print(f"Office Network Scanner: http://{args.host}:{args.port}")
-    server.serve_forever()
+    if args.host != "localhost":
+        try:
+            local = ipaddress.IPv4Address(args.host).is_loopback
+        except ValueError:
+            local = False
+        if not local:
+            parser.error("Укажите localhost или адрес 127.0.0.0/8.")
+    if not 0 <= args.port <= 65535:
+        parser.error("Укажите порт от 0 до 65535.")
+    if args.demo:
+        from demo import seed_demo
+        with tempfile.TemporaryDirectory(prefix="helper-demo-") as directory:
+            set_data_directory(Path(directory))
+            seed_demo(Path(directory))
+            serve(args.host, args.port, demo=True)
+    else:
+        set_data_directory(args.data_dir)
+        serve(args.host, args.port)
 
 
 if __name__ == "__main__":
