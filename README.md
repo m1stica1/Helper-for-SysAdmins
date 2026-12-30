@@ -1,22 +1,10 @@
 # Helper for SysAdmins
 
-A local web app for keeping track of devices, their owners and service status. The server uses the Python standard library. The browser loads plain HTML, CSS and JavaScript from the same machine.
+[![GitHub Actions on main](https://github.com/m1stica1/Helper-for-SysAdmins/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/m1stica1/Helper-for-SysAdmins/actions/workflows/checks.yml)
 
-[Документация на русском](#документация-на-русском) · [Tests](tests/) · [GitHub Actions](../../actions/workflows/checks.yml)
+Track device ownership, service status and change history in a local web app. Use the disposable demo to edit a sample inventory, resolve conflicting changes and export filtered records. The server uses the Python standard library and serves the interface from the same machine.
 
-## Try it with sample data
-
-Run from the project directory with Python 3.10 or later.
-
-```bash
-python app.py --demo
-```
-
-Open [the demo inventory](http://127.0.0.1:8080/#inventory) or follow the URL printed in your terminal. Six fictional devices and two history entries live in a temporary directory. Network commands and system inspection are disabled in this mode. Stop with Ctrl+C to discard changes.
-
-1. Select **Обслуживание** in the status filter to find the printer.
-2. Open **Изменить**, change the owner and save. Reload the page to check persistence for this session.
-3. Filter again, then export just the matching records as CSV or JSON.
+[Architecture](#architecture) · [Quick start](#quick-start) · [Verified results](#verified-results) · [Scope](#scope-and-limitations) · [Документация на русском](#документация-на-русском)
 
 ## Architecture
 
@@ -30,6 +18,53 @@ flowchart TD
     Storage --> Files[("Local JSON files")]
     Demo["demo.py · Sample data"] -.->|"Temporary directory only"| Files
 ```
+
+- [Inventory](inventory.py) keeps names and ownership with a device when its IP changes and its MAC address stays the same.
+- The [HTTP API](app.py) checks for conflicting edits. [Storage](storage.py) serializes writes within the process and replaces each JSON file atomically.
+- The [demo](demo.py) uses a temporary directory. The browser needs no build step or external service.
+
+## Quick start
+
+### Try it with sample data
+
+Use Python 3.10 or later and a modern browser. No extra Python packages are required.
+
+```bash
+git clone https://github.com/m1stica1/Helper-for-SysAdmins.git
+cd Helper-for-SysAdmins
+python app.py --demo
+```
+
+Open [the demo inventory](http://127.0.0.1:8080/#inventory) or follow the URL printed in your terminal. Six fictional devices and two history entries live in a temporary directory. Network commands and system inspection are disabled in this mode. Stop with Ctrl+C to discard changes.
+
+1. Select **Обслуживание** in the status filter to find the printer.
+2. Open **Изменить**, change the owner and save. Reload the page to check persistence for this session.
+3. Filter again, then export just the matching records as CSV or JSON.
+
+For persistent data, stop the demo and use `python app.py --data-dir ./data`. Add `--port 0` to have the system select a free port. Read the [backup instructions](#обновление-и-резервная-копия) before upgrading an existing inventory.
+
+## Verified results
+
+### GitHub Actions
+
+[Run #4](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52559951856) **passed** on 2026-12-29 UTC at [`65d2b91`](https://github.com/m1stica1/Helper-for-SysAdmins/commit/65d2b919febc8527a16f0a11737a82392471f0f3). [Workflow](.github/workflows/checks.yml)
+
+**40 tests passed in each environment** on [Ubuntu with Python 3.10](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52559951856/job/162624240029), [Ubuntu with Python 3.14](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52559951856/job/162624240037) and [Windows with Python 3.12](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52559951856/job/162624239807). A separate [Playwright job in Chromium](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52559951856/job/162624239362) passed on Ubuntu 24.04.
+
+| Scenario | Observed result |
+| --- | --- |
+| [IP change](tests/test_inventory.py) | A printer kept its name, owner and notes in a single card after its IP changed. |
+| [Conflicting edits](tests/test_api.py) | A duplicate or stale update returned HTTP 409 and left the stored inventory unchanged. |
+| [Concurrent writes and simulated failures](tests/test_storage.py) | A pool of eight workers saved all 24 history entries exactly once. Failed sync and replacement operations left the original bytes intact and no temporary files behind. |
+| [Browser demo](tests/browser.cjs) | An edit survived a reload. CSV and JSON contained only the filtered record. At a 390 px viewport width, history filtering and IPv6 arithmetic also passed. |
+
+Run `python -m unittest discover -s tests -v` from the repository root. The [browser test instructions](#проверки) include the matching Playwright version.
+
+## Scope and limitations
+
+- The app listens on loopback and has no user authentication or database encryption. Use a trusted machine and restrict access to the data directory.
+- Run one process per data directory. Atomic replacement protects individual files. A multi-file update can be interrupted between writes.
+- CSV and JSON exports reflect the current filter. Back up the original data files to restore an inventory.
 
 ## Документация на русском
 
