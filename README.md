@@ -45,9 +45,15 @@ For persistent data, stop the demo and use `python app.py --data-dir ./data`. Ad
 
 ## Verified results
 
+### Local verification on 2026-12-30
+
+All **40 Python tests** passed on Windows with Python 3.12.16 using temporary data and loopback HTTP. They included stale edits, concurrent writes and recovery from failed file replacement. The Chromium result below comes from a separate GitHub Actions job.
+
 ### GitHub Actions
 
-[Run #4](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52559951856) **passed** on 2026-12-29 UTC at [`65d2b91`](https://github.com/m1stica1/Helper-for-SysAdmins/commit/65d2b919febc8527a16f0a11737a82392471f0f3). [Workflow](.github/workflows/checks.yml)
+[Run #5 · status and logs](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52821655684) · [`284bf3f`](https://github.com/m1stica1/Helper-for-SysAdmins/commit/284bf3f4ebba51c89544d899acfdff0c0109dba4) · 2026-12-30 UTC · [Workflow](.github/workflows/checks.yml)
+
+[Run #4](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52559951856) **passed** on 2026-12-29 UTC at [`65d2b91`](https://github.com/m1stica1/Helper-for-SysAdmins/commit/65d2b919febc8527a16f0a11737a82392471f0f3).
 
 **40 tests passed in each environment** on [Ubuntu with Python 3.10](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52559951856/job/162624240029), [Ubuntu with Python 3.14](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52559951856/job/162624240037) and [Windows with Python 3.12](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52559951856/job/162624239807). A separate [Playwright job in Chromium](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52559951856/job/162624239362) passed on Ubuntu 24.04.
 
