@@ -51,6 +51,8 @@ All **40 Python tests** passed on Windows with Python 3.12.16 using temporary da
 
 ### GitHub Actions
 
+<!-- ci:results:start -->
+
 [Run #5](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52821655684) **passed** on 2026-12-30 UTC at commit [`284bf3f`](https://github.com/m1stica1/Helper-for-SysAdmins/commit/284bf3f4ebba51c89544d899acfdff0c0109dba4). [Workflow](.github/workflows/checks.yml)
 
 **All 40 tests passed in each of three environments**. The separate [Chromium job](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52821655684/job/163508663642) passed the JavaScript syntax checks and the Playwright demo on Ubuntu 24.04.
@@ -60,6 +62,8 @@ All **40 Python tests** passed on Windows with Python 3.12.16 using temporary da
 | Ubuntu 26.04 | 3.10.22 | [40/40 passed](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52821655684/job/163508663505) |
 | Ubuntu 26.04 | 3.14.11 | [40/40 passed](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52821655684/job/163508663041) |
 | Windows Server 2025 | 3.12.10 | [40/40 passed](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52821655684/job/163508663353) |
+
+<!-- ci:results:end -->
 
 | Scenario | Observed result |
 | --- | --- |

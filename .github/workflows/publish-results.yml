@@ -1,0 +1,31 @@
+name: Publish verified results
+
+on:
+  workflow_run:
+    workflows: ["Checks"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: publish-verified-results
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'm1stica1/Helper-for-SysAdmins' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.head_branch == 'main' &&
+        (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: m1stica1/m1stica1/.github/actions/lab-results@672168721e73b0b88e84c48df6e1a75371e098b3
