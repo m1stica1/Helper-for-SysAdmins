@@ -53,15 +53,15 @@ All **40 Python tests** passed on Windows with Python 3.12.16 using temporary da
 
 <!-- ci:results:start -->
 
-[Run #5](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52821655684) **passed** on 2026-12-30 UTC at commit [`284bf3f`](https://github.com/m1stica1/Helper-for-SysAdmins/commit/284bf3f4ebba51c89544d899acfdff0c0109dba4). [Workflow](.github/workflows/checks.yml)
+[Run #6](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52918473329) **passed** on 2026-12-31 UTC at commit [`4091ea0`](https://github.com/m1stica1/Helper-for-SysAdmins/commit/4091ea03688003097cdc8000366dbc8ea5f58074). [Workflow](.github/workflows/checks.yml)
 
-**All 40 tests passed in each of three environments**. The separate [Chromium job](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52821655684/job/163508663642) passed the JavaScript syntax checks and the Playwright demo on Ubuntu 24.04.
+**All 40 tests passed in each of 3 environments**. The separate [Chromium job](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52918473329/job/163832632398) passed the JavaScript syntax checks and the Playwright demo on Ubuntu 24.04.
 
 | Runner | Python | Test result |
 | --- | --- | --- |
-| Ubuntu 26.04 | 3.10.22 | [40/40 passed](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52821655684/job/163508663505) |
-| Ubuntu 26.04 | 3.14.11 | [40/40 passed](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52821655684/job/163508663041) |
-| Windows Server 2025 | 3.12.10 | [40/40 passed](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52821655684/job/163508663353) |
+| Ubuntu 26.04 | 3.10.22 | [40/40 passed](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52918473329/job/163832632315) |
+| Ubuntu 26.04 | 3.14.11 | [40/40 passed](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52918473329/job/163832632452) |
+| Windows Server 2025 | 3.12.10 | [40/40 passed](https://github.com/m1stica1/Helper-for-SysAdmins/actions/runs/52918473329/job/163832632014) |
 
 <!-- ci:results:end -->
 
